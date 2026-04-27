@@ -1,0 +1,1475 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>GestureX | Gesture Intelligence Platform</title>
+    
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=DM+Mono:ital,wght@0,300;0,400;0,500;1,300&family=Syne:wght@400..800&display=swap" rel="stylesheet">
+    
+    <!-- MediaPipe Dependencies -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <style>
+        :root {
+            --bg: #03020a;
+            --accent: #7cffc4; /* Play - Green */
+            --accent2: #ff6bca; /* Shapes - Pink */
+            --accent3: #6bb5ff; /* Write - Blue */
+            --accent4: #ffb86c; /* Synth - Orange */
+            --accent5: #ca66ff; /* Magic - Purple */
+            --accent6: #ff2a2a; /* Spidey - Red */
+            --accent7: #f0f0f0; /* Spray - White/Silver */
+            --current-accent: var(--accent);
+            --glass-bg: rgba(255, 255, 255, 0.04);
+            --glass-border: rgba(255, 255, 255, 0.1);
+            --font-head: 'Syne', sans-serif;
+            --font-mono: 'DM Mono', monospace;
+        }
+
+        * { margin: 0; padding: 0; box-sizing: border-box; user-select: none; }
+
+        body {
+            background-color: var(--bg);
+            color: #fff;
+            overflow: hidden;
+            font-family: var(--font-mono);
+            height: 100vh;
+            width: 100vw;
+        }
+
+        /* Film Grain Overlay */
+        body::after {
+            content: "";
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            pointer-events: none;
+            z-index: 100;
+            opacity: 0.025;
+            background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noiseFilter'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noiseFilter)'/%3E%3C/svg%3E");
+        }
+
+        /* Vignette Shadow for better focus */
+        #vignette {
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: radial-gradient(circle at center, transparent 30%, rgba(0,0,0,0.85) 100%);
+            z-index: 1;
+            pointer-events: none;
+        }
+
+        /* Top Stripe */
+        #top-stripe {
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 2px;
+            background: var(--current-accent);
+            z-index: 999;
+            transition: background 0.4s ease, box-shadow 0.4s ease;
+            box-shadow: 0 0 15px var(--current-accent);
+        }
+
+        /* Layering (z-index) */
+        .layer {
+            position: fixed;
+            top: 0; left: 0;
+            width: 100vw; height: 100vh;
+        }
+
+        #webcam { z-index: 0; transform: scaleX(-1); object-fit: cover; filter: brightness(0.35) contrast(1.2); }
+        #bgCanvas { z-index: 2; transform: scaleX(-1); }
+        #fxCanvas { z-index: 3; transform: scaleX(-1); }
+        #drawCanvas { z-index: 4; transform: scaleX(-1); }
+        #ui-layer { z-index: 5; pointer-events: none; }
+
+        /* UI Elements - Enhanced Glassmorphism */
+        .glass {
+            background: var(--glass-bg);
+            backdrop-filter: blur(16px);
+            -webkit-backdrop-filter: blur(16px);
+            border: 1px solid var(--glass-border);
+            border-radius: 100px;
+            box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.4);
+        }
+
+        /* Top Bar */
+        #top-bar {
+            position: fixed;
+            top: 20px; left: 20px; right: 20px;
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            pointer-events: auto;
+        }
+
+        .brand {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            padding: 10px 20px;
+        }
+
+        .brand-text {
+            font-family: var(--font-head);
+            font-weight: 800;
+            font-size: 1.2rem;
+            background: linear-gradient(90deg, var(--accent), var(--accent3));
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            letter-spacing: -0.5px;
+        }
+
+        .beta-pill {
+            font-size: 0.6rem;
+            text-transform: uppercase;
+            padding: 3px 8px;
+            background: rgba(255,255,255,0.1);
+            border-radius: 20px;
+            letter-spacing: 1px;
+        }
+
+        .mode-switcher {
+            display: flex;
+            gap: 5px;
+            padding: 5px;
+            flex-wrap: wrap;
+            justify-content: center;
+            max-width: 50vw;
+        }
+
+        .mode-btn {
+            background: transparent;
+            border: 1px solid transparent;
+            color: rgba(255,255,255,0.5);
+            font-family: var(--font-mono);
+            font-size: 0.85rem;
+            padding: 8px 16px;
+            border-radius: 50px;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+
+        .mode-btn:hover { color: #fff; background: rgba(255,255,255,0.05); }
+        .mode-btn.active { color: var(--bg); font-weight: 600; border-color: rgba(255,255,255,0.3); }
+        
+        .mode-btn[data-mode="play"].active { background: var(--accent); box-shadow: 0 0 15px rgba(124, 255, 196, 0.4); }
+        .mode-btn[data-mode="shapes"].active { background: var(--accent2); box-shadow: 0 0 15px rgba(255, 107, 202, 0.4); }
+        .mode-btn[data-mode="write"].active { background: var(--accent3); box-shadow: 0 0 15px rgba(107, 181, 255, 0.4); }
+        .mode-btn[data-mode="synth"].active { background: var(--accent4); box-shadow: 0 0 15px rgba(255, 184, 108, 0.4); }
+        .mode-btn[data-mode="magic"].active { background: var(--accent5); box-shadow: 0 0 15px rgba(202, 102, 255, 0.4); }
+        .mode-btn[data-mode="spidey"].active { background: var(--accent6); box-shadow: 0 0 15px rgba(255, 42, 42, 0.4); color: #fff; }
+        .mode-btn[data-mode="spray"].active { background: var(--accent7); box-shadow: 0 0 15px rgba(240, 240, 240, 0.4); color: #000; }
+
+        .stats {
+            display: flex;
+            gap: 10px;
+        }
+
+        .stat-chip {
+            padding: 10px 16px;
+            font-size: 0.8rem;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .dot {
+            width: 8px; height: 8px;
+            border-radius: 50%;
+            background: #444;
+            transition: background 0.3s;
+        }
+        .dot.active { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+
+        /* HUD */
+        #hud-chip {
+            position: fixed;
+            bottom: 30px; left: 50%;
+            transform: translateX(-50%);
+            padding: 12px 24px;
+            font-size: 0.9rem;
+            display: flex; align-items: center; gap: 10px;
+            transition: all 0.3s;
+            opacity: 0;
+            color: var(--current-accent);
+        }
+        #hud-chip.visible { opacity: 1; }
+
+        /* Help Panel */
+        #help-panel {
+            position: fixed;
+            bottom: 30px; right: 30px;
+            padding: 20px;
+            border-radius: 16px;
+            max-width: 280px;
+            pointer-events: auto;
+        }
+        #help-panel h3 {
+            font-family: var(--font-head);
+            font-size: 0.9rem;
+            margin-bottom: 8px;
+            color: var(--current-accent);
+            text-transform: uppercase;
+        }
+        #help-panel p {
+            font-size: 0.75rem;
+            color: rgba(255,255,255,0.7);
+            line-height: 1.5;
+            white-space: pre-line;
+        }
+
+        /* Write/Spray Mode Specific UI */
+        #clear-btn {
+            position: fixed;
+            bottom: 30px; right: 330px;
+            padding: 12px 20px;
+            background: rgba(255,255,255,0.1);
+            color: #fff;
+            border: 1px solid rgba(255,255,255,0.2);
+            border-radius: 8px;
+            cursor: pointer;
+            font-family: var(--font-mono);
+            font-size: 0.8rem;
+            display: none;
+            pointer-events: auto;
+            transition: background 0.2s;
+        }
+        #clear-btn:hover { background: rgba(255,255,255,0.2); }
+
+        #shake-ring-container {
+            position: fixed;
+            bottom: 80px; right: 40px;
+            width: 50px; height: 50px;
+            display: none;
+        }
+        .ring-bg { fill: none; stroke: rgba(255,255,255,0.1); stroke-width: 4; }
+        .ring-progress {
+            fill: none; stroke: var(--accent3); stroke-width: 4;
+            stroke-dasharray: 125.6; /* 2 * pi * r(20) */
+            stroke-dashoffset: 125.6;
+            transition: stroke-dashoffset 0.1s linear, stroke 0.3s;
+            stroke-linecap: round;
+            transform: rotate(-90deg);
+            transform-origin: 50% 50%;
+        }
+
+        /* Toast */
+        #toast {
+            position: fixed;
+            top: 50%; left: 50%;
+            transform: translate(-50%, -50%) scale(0.85);
+            font-family: var(--font-head);
+            font-weight: 800;
+            font-size: 4rem;
+            color: var(--current-accent);
+            text-shadow: 0 0 30px rgba(0,0,0,0.8), 0 0 20px var(--current-accent);
+            opacity: 0;
+            pointer-events: none;
+            transition: all 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+            z-index: 1000;
+        }
+        #toast.show {
+            opacity: 1;
+            transform: translate(-50%, -50%) scale(1);
+        }
+
+        /* Splash Screen */
+        #splash {
+            position: fixed; top: 0; left: 0; width: 100vw; height: 100vh;
+            background: var(--bg);
+            z-index: 2000;
+            display: flex; flex-direction: column; justify-content: center; align-items: center;
+            transition: opacity 0.8s ease;
+        }
+
+        .splash-bg-rings {
+            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            width: 600px; height: 600px;
+            pointer-events: none;
+        }
+        .ring {
+            position: absolute; top: 50%; left: 50%;
+            transform: translate(-50%, -50%);
+            border-radius: 50%;
+            border: 1px solid rgba(255,255,255,0.05);
+            animation: pulseRing 4s infinite linear;
+        }
+        .ring:nth-child(1) { width: 100%; height: 100%; animation-delay: 0s; }
+        .ring:nth-child(2) { width: 70%; height: 70%; animation-delay: -1.3s; }
+        .ring:nth-child(3) { width: 40%; height: 40%; animation-delay: -2.6s; }
+
+        @keyframes pulseRing {
+            0% { transform: translate(-50%, -50%) scale(0.8); opacity: 0; }
+            50% { opacity: 1; border-color: rgba(124, 255, 196, 0.2); }
+            100% { transform: translate(-50%, -50%) scale(1.2); opacity: 0; }
+        }
+
+        .splash-content { position: relative; z-index: 2; text-align: center; }
+        
+        .logo {
+            font-family: var(--font-head); font-weight: 800; font-size: 6rem;
+            background: linear-gradient(135deg, var(--accent), var(--accent3), var(--accent4), var(--accent5), var(--accent2));
+            background-size: 300% 300%;
+            -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+            margin-bottom: 10px;
+            animation: gradientShift 6s ease infinite;
+            line-height: 1;
+        }
+
+        @keyframes gradientShift { 0%{background-position:0% 50%} 50%{background-position:100% 50%} 100%{background-position:0% 50%} }
+
+        .subtitle { font-size: 0.9rem; letter-spacing: 4px; color: rgba(255,255,255,0.6); margin-bottom: 40px; }
+
+        .features { display: flex; gap: 15px; justify-content: center; margin-bottom: 50px; flex-wrap: wrap; }
+        .feature-pill {
+            padding: 8px 16px; background: rgba(255,255,255,0.03);
+            border: 1px solid rgba(255,255,255,0.1); border-radius: 20px;
+            font-size: 0.8rem; color: #aaa;
+        }
+
+        #enter-btn {
+            background: transparent; color: var(--accent);
+            border: 1px solid var(--accent); padding: 16px 40px;
+            font-family: var(--font-mono); font-size: 1rem; text-transform: uppercase;
+            letter-spacing: 2px; border-radius: 50px; cursor: pointer;
+            position: relative; overflow: hidden; transition: all 0.3s;
+            box-shadow: 0 0 20px rgba(124, 255, 196, 0.1);
+        }
+        #enter-btn:hover {
+            background: var(--accent); color: var(--bg);
+            box-shadow: 0 0 30px rgba(124, 255, 196, 0.4);
+        }
+        
+        .splash-note { margin-top: 20px; font-size: 0.7rem; color: #555; }
+
+        /* Loader */
+        .loader {
+            display: none; border: 3px solid rgba(255,255,255,0.1); border-top: 3px solid var(--accent);
+            border-radius: 50%; width: 24px; height: 24px; animation: spin 1s linear infinite; margin: 0 auto;
+        }
+        @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
+
+        /* Copyright */
+        .copyright {
+            position: fixed; bottom: 10px; left: 20px;
+            font-size: 10px; color: rgba(255,255,255,0.3); z-index: 1000;
+        }
+        .copyright a { color: inherit; text-decoration: none; }
+        .copyright a:hover { color: rgba(255,255,255,0.6); }
+
+        @media (max-width: 900px) {
+            .mode-btn span { display: none; }
+            .brand-text { font-size: 1rem; }
+            .logo { font-size: 4rem; }
+            .features { flex-direction: column; align-items: center; gap: 10px; }
+            #help-panel { display: none; }
+        }
+    </style>
+</head>
+<body>
+
+    <div id="top-stripe"></div>
+    <div id="vignette"></div>
+
+    <!-- Splash Screen -->
+    <div id="splash">
+        <div class="splash-bg-rings">
+            <div class="ring"></div><div class="ring"></div><div class="ring"></div>
+        </div>
+        <div class="splash-content">
+            <h1 class="logo">GestureX</h1>
+            <div class="subtitle">A GESTURE INTELLIGENCE PLATFORM BUILT BY AMAY✌️</div>
+            <div class="features">
+                <div class="feature-pill">Real-time Tracking</div>
+                <div class="feature-pill">Air Drawing</div>
+                <div class="feature-pill">Spray Paint</div>
+                <div class="feature-pill">Spidey Webs</div>
+                <div class="feature-pill">Magic Spells</div>
+            </div>
+            <button id="enter-btn">
+                <span>Enter Experience</span>
+                <div class="loader" id="splash-loader"></div>
+            </button>
+            <div class="splash-note">Camera access required · Best in Chrome / Edge</div>
+        </div>
+    </div>
+
+    <!-- Video & Canvases -->
+    <video id="webcam" class="layer" autoplay playsinline></video>
+    <canvas id="bgCanvas" class="layer"></canvas>
+    <canvas id="fxCanvas" class="layer"></canvas>
+    <canvas id="drawCanvas" class="layer"></canvas>
+
+    <!-- UI Layer -->
+    <div id="ui-layer" class="layer">
+        
+        <!-- Top Bar -->
+        <div id="top-bar">
+            <div class="brand glass">
+                <span class="brand-text">GestureX</span>
+                <span class="beta-pill">v1.2</span>
+            </div>
+            
+            <div class="mode-switcher glass">
+                <button class="mode-btn active" data-mode="play">▶ <span>Play</span></button>
+                <button class="mode-btn" data-mode="shapes">♥ <span>Shapes</span></button>
+                <button class="mode-btn" data-mode="write">✏ <span>Write</span></button>
+                <button class="mode-btn" data-mode="spray">🎨 <span>Spray</span></button>
+                <button class="mode-btn" data-mode="spidey">🕸 <span>Spidey</span></button>
+                <button class="mode-btn" data-mode="synth">🎵 <span>Synth</span></button>
+                <button class="mode-btn" data-mode="magic">🔮 <span>Magic</span></button>
+            </div>
+
+            <div class="stats">
+                <button id="snap-btn" class="mode-btn glass" title="Take Snapshot" style="color: #fff; padding: 8px 12px;">📸</button>
+                <div class="stat-chip glass">FPS: <span id="fps-val">--</span> <div id="cam-dot" class="dot"></div></div>
+                <div class="stat-chip glass">Hands: <span id="hand-count">0</span></div>
+            </div>
+        </div>
+
+        <!-- HUD & Feedback -->
+        <div id="hud-chip" class="glass">
+            <div class="dot active"></div>
+            <span id="gesture-label">Tracking Active</span>
+        </div>
+
+        <div id="help-panel" class="glass">
+            <h3 id="help-title">Play Mode</h3>
+            <p id="help-text">
+                • Move hands to interact.<br>
+                • Pinch to spawn particles.<br>
+                • Bring 2 hands close to connect.
+            </p>
+        </div>
+
+        <!-- Utility Mode UI -->
+        <button id="clear-btn" class="glass">Clear Canvas</button>
+        <div id="shake-ring-container">
+            <svg viewBox="0 0 50 50">
+                <circle class="ring-bg" cx="25" cy="25" r="20"></circle>
+                <circle class="ring-progress" id="shake-ring" cx="25" cy="25" r="20"></circle>
+            </svg>
+        </div>
+
+        <div id="toast"></div>
+    </div>
+
+    <div class="copyright">
+        Created by amay09x | <a href="https://github.com/amay09x" target="_blank">https://github.com/amay09x</a>
+    </div>
+
+    <script>
+        /**
+         * Created by amay09x
+         * https://github.com/amay09x
+         */
+
+        // --- DOM Elements ---
+        const videoElement = document.getElementById('webcam');
+        const bgCanvas = document.getElementById('bgCanvas');
+        const bgCtx = bgCanvas.getContext('2d');
+        const fxCanvas = document.getElementById('fxCanvas');
+        const fxCtx = fxCanvas.getContext('2d');
+        const drawCanvas = document.getElementById('drawCanvas');
+        const drawCtx = drawCanvas.getContext('2d');
+        
+        const splash = document.getElementById('splash');
+        const enterBtn = document.getElementById('enter-btn');
+        const splashLoader = document.getElementById('splash-loader');
+        const modeBtns = document.querySelectorAll('.mode-switcher .mode-btn');
+        const snapBtn = document.getElementById('snap-btn');
+        const rootStyles = document.documentElement.style;
+        const fpsVal = document.getElementById('fps-val');
+        const camDot = document.getElementById('cam-dot');
+        const handCountUI = document.getElementById('hand-count');
+        const hudChip = document.getElementById('hud-chip');
+        const gestureLabel = document.getElementById('gesture-label');
+        const toastEl = document.getElementById('toast');
+        const helpTitle = document.getElementById('help-title');
+        const helpText = document.getElementById('help-text');
+        const clearBtn = document.getElementById('clear-btn');
+        const shakeRingContainer = document.getElementById('shake-ring-container');
+        const shakeRing = document.getElementById('shake-ring');
+
+        // --- State ---
+        let W, H;
+        let isRunning = false;
+        let currentMode = 'play'; // play, shapes, write, spray, spidey, synth, magic
+        let handsData = [];
+        let time = 0;
+        let lastFrameTime = performance.now();
+        let fps = 0;
+        
+        // Physics / Visuals state
+        let particles = [];
+        let ripples = [];
+        let matrixCols = [];
+        let handVelocity = 0;
+        let prevWrist = null;
+        
+        // Mode Specific state
+        let drawingPaths = [];
+        let currentPath = null;
+        let shakeHistory = [];
+        let lastClearTime = 0;
+        let sprayActive = false;
+        let spideyWebs = [];
+        let lastSpideyShot = 0;
+
+        // Fallback for Hand Connections to prevent freezing bug
+        const HAND_CONNECTIONS_FALLBACK = [
+            [0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],
+            [5,9],[9,10],[10,11],[11,12],[9,13],[13,14],[14,15],
+            [15,16],[13,17],[0,17],[17,18],[18,19],[19,20]
+        ];
+
+        // Colors
+        const colors = { 
+            play: '#7cffc4', shapes: '#ff6bca', write: '#6bb5ff', 
+            spray: '#f0f0f0', spidey: '#ff2a2a',
+            synth: '#ffb86c', magic: '#ca66ff' 
+        };
+
+        // --- Audio System (Web Audio API) ---
+        let audioCtx, masterGain, humOsc, humGain, thereminOsc, thereminGain;
+        let noiseNode, noiseGain;
+        let audioInitialized = false;
+
+        function initAudio() {
+            if (audioInitialized) return;
+            const AudioContext = window.AudioContext || window.webkitAudioContext;
+            audioCtx = new AudioContext();
+            masterGain = audioCtx.createGain();
+            masterGain.gain.value = 0.6;
+            masterGain.connect(audioCtx.destination);
+
+            // Setup continuous hum oscillator
+            humOsc = audioCtx.createOscillator();
+            humGain = audioCtx.createGain();
+            humOsc.type = 'sine';
+            humOsc.frequency.value = 80;
+            humGain.gain.value = 0;
+            humOsc.connect(humGain);
+            humGain.connect(masterGain);
+            humOsc.start();
+
+            // Setup Theremin Synth
+            thereminOsc = audioCtx.createOscillator();
+            thereminGain = audioCtx.createGain();
+            thereminOsc.type = 'sine';
+            thereminGain.gain.value = 0;
+            thereminOsc.connect(thereminGain);
+            thereminGain.connect(masterGain);
+            thereminOsc.start();
+            
+            audioInitialized = true;
+        }
+
+        function playZap() {
+            if (!audioInitialized) return;
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = 'sawtooth';
+            osc.connect(gain);
+            gain.connect(masterGain);
+            
+            const now = audioCtx.currentTime;
+            osc.frequency.setValueAtTime(700, now);
+            osc.frequency.exponentialRampToValueAtTime(30, now + 0.12);
+            gain.gain.setValueAtTime(0.3, now);
+            gain.gain.exponentialRampToValueAtTime(0.01, now + 0.12);
+            
+            osc.start(now);
+            osc.stop(now + 0.15);
+        }
+
+        function playPop(freqBase = 400) {
+            if (!audioInitialized) return;
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = 'sine';
+            osc.connect(gain);
+            gain.connect(masterGain);
+            
+            const now = audioCtx.currentTime;
+            osc.frequency.setValueAtTime(freqBase, now);
+            osc.frequency.exponentialRampToValueAtTime(freqBase * 0.5, now + 0.08);
+            gain.gain.setValueAtTime(0.5, now);
+            gain.gain.exponentialRampToValueAtTime(0.01, now + 0.08);
+            
+            osc.start(now);
+            osc.stop(now + 0.1);
+        }
+
+        function playThwip() {
+            if (!audioInitialized) return;
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = 'triangle';
+            osc.connect(gain);
+            gain.connect(masterGain);
+            
+            const now = audioCtx.currentTime;
+            osc.frequency.setValueAtTime(800, now);
+            osc.frequency.exponentialRampToValueAtTime(100, now + 0.1);
+            gain.gain.setValueAtTime(0.6, now);
+            gain.gain.exponentialRampToValueAtTime(0.01, now + 0.15);
+            
+            osc.start(now);
+            osc.stop(now + 0.2);
+        }
+
+        function startSpraySound() {
+            if (!audioInitialized || noiseNode) return;
+            const bufferSize = audioCtx.sampleRate * 2; // 2 seconds of noise
+            const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+            const data = buffer.getChannelData(0);
+            for (let i = 0; i < bufferSize; i++) data[i] = Math.random() * 2 - 1;
+            
+            noiseNode = audioCtx.createBufferSource();
+            noiseNode.buffer = buffer;
+            noiseNode.loop = true;
+            
+            const filter = audioCtx.createBiquadFilter();
+            filter.type = 'highpass';
+            filter.frequency.value = 1500;
+            
+            noiseGain = audioCtx.createGain();
+            noiseGain.gain.value = 0.15;
+            
+            noiseNode.connect(filter);
+            filter.connect(noiseGain);
+            noiseGain.connect(masterGain);
+            noiseNode.start();
+        }
+
+        function stopSpraySound() {
+            if (noiseGain) {
+                noiseGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.05);
+                setTimeout(() => {
+                    if (noiseNode) { noiseNode.stop(); noiseNode.disconnect(); noiseNode = null; }
+                }, 100);
+            }
+        }
+
+        function updateHum(distNormalized) {
+            if (!audioInitialized) return;
+            if (distNormalized < 0) {
+                humGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.1);
+            } else {
+                const targetFreq = 80 + (1 - Math.min(distNormalized, 1)) * 280; 
+                const targetVol = 0.05 + (1 - Math.min(distNormalized, 1)) * 0.15;
+                humOsc.frequency.setTargetAtTime(targetFreq, audioCtx.currentTime, 0.1);
+                humGain.gain.setTargetAtTime(targetVol, audioCtx.currentTime, 0.1);
+            }
+        }
+
+        // --- Initialization & Resize ---
+        function resize() {
+            W = window.innerWidth;
+            H = window.innerHeight;
+            [bgCanvas, fxCanvas, drawCanvas].forEach(c => {
+                c.width = W;
+                c.height = H;
+            });
+            const fontSize = 15;
+            const columns = Math.floor(W / fontSize);
+            matrixCols = Array(columns).fill(1).map(() => Math.random() * H);
+            redrawPaths();
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        // --- Mode Switching ---
+        modeBtns.forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                modeBtns.forEach(b => b.classList.remove('active'));
+                const target = e.currentTarget;
+                target.classList.add('active');
+                currentMode = target.dataset.mode;
+                
+                // Audio resets
+                if (currentMode !== 'synth' && thereminGain) thereminGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.1);
+                if (currentMode !== 'spray') stopSpraySound();
+
+                rootStyles.setProperty('--current-accent', colors[currentMode]);
+                
+                // Setup specific UI
+                clearBtn.style.display = ['write', 'spray', 'spidey'].includes(currentMode) ? 'block' : 'none';
+                shakeRingContainer.style.display = 'none';
+
+                if (currentMode === 'play') {
+                    helpTitle.innerText = "Play Mode";
+                    helpText.innerHTML = "• Move hands to interact.<br>• Pinch to spawn particles.<br>• Bring 2 hands close for magic.";
+                } else if (currentMode === 'shapes') {
+                    helpTitle.innerText = "Shapes Mode";
+                    helpText.innerHTML = "Gestures required:<br>• <strong>Heart</strong>: Palms close, fingers open.<br>• <strong>Peace</strong>: ✌️ with one hand.<br>• <strong>Burst</strong>: ✊✊ Both hands fist.<br>• <strong>Triangle</strong>: ▲ Touch thumbs & index fingers.<br>• <strong>Rock On</strong>: 🤘 Index & Pinky up.";
+                } else if (currentMode === 'write') {
+                    helpTitle.innerText = "Write Mode";
+                    helpText.innerHTML = "• Point Index Finger to draw.<br>• Pinch to stop line.<br>• <strong>Shake Hand</strong> rapidly to clear.";
+                } else if (currentMode === 'spray') {
+                    helpTitle.innerText = "Spray Paint Mode";
+                    helpText.innerHTML = "• <strong>Pinch</strong> to spray paint on canvas.<br>• Move hand around to aim.<br>• <strong>Shake Hand</strong> rapidly to clear.";
+                } else if (currentMode === 'spidey') {
+                    helpTitle.innerText = "Spidey Mode";
+                    helpText.innerHTML = "• <strong>Thwip!</strong> 🤘 Index & Pinky up, Middle & Ring down to shoot webs.<br>• <strong>Shake Hand</strong> rapidly to clear canvas.";
+                } else if (currentMode === 'synth') {
+                    helpTitle.innerText = "Synth Mode";
+                    helpText.innerHTML = "• Move hand <strong>Up/Down</strong> to change pitch.<br>• <strong>Pinch</strong> to play synthesizer note.";
+                } else if (currentMode === 'magic') {
+                    helpTitle.innerText = "Magic Mode";
+                    helpText.innerHTML = "• <strong>Open Palm</strong>: Conjure a mystic shield.<br>• <strong>Pinch & Move</strong>: Cast a cosmic spell trail.<br>• <strong>Two Palms</strong>: Connect magical energy beam.";
+                }
+                
+                showToast(currentMode.toUpperCase() + " MODE");
+            });
+        });
+
+        // --- Snapshot Logic ---
+        snapBtn.addEventListener('click', () => {
+            const snapCanvas = document.createElement('canvas');
+            snapCanvas.width = W; snapCanvas.height = H;
+            const sCtx = snapCanvas.getContext('2d');
+            
+            sCtx.translate(W, 0); 
+            sCtx.scale(-1, 1);
+            sCtx.filter = 'brightness(0.35) contrast(1.2)';
+            sCtx.drawImage(videoElement, 0, 0, W, H);
+            
+            sCtx.filter = 'none';
+            sCtx.drawImage(bgCanvas, 0, 0, W, H);
+            sCtx.drawImage(fxCanvas, 0, 0, W, H);
+            sCtx.drawImage(drawCanvas, 0, 0, W, H);
+
+            const link = document.createElement('a');
+            link.download = `GestureX_Snap_${Date.now()}.png`;
+            link.href = snapCanvas.toDataURL('image/png');
+            link.click();
+            
+            playPop(900);
+            showToast("📸 CAPTURED", "#fff");
+        });
+
+        clearBtn.addEventListener('click', clearDrawing);
+
+        function showToast(msg, colorStr = null) {
+            toastEl.innerText = msg;
+            toastEl.style.color = colorStr || colors[currentMode];
+            toastEl.style.textShadow = `0 0 30px rgba(0,0,0,0.8), 0 0 20px ${colorStr || colors[currentMode]}`;
+            
+            toastEl.classList.remove('show');
+            void toastEl.offsetWidth; // reflow
+            toastEl.classList.add('show');
+            
+            setTimeout(() => { toastEl.classList.remove('show'); }, 1600);
+        }
+
+        function updateHUD(text) {
+            gestureLabel.innerText = text;
+            if (!hudChip.classList.contains('visible')) hudChip.classList.add('visible');
+        }
+
+        // --- Math & Utils ---
+        const dist = (p1, p2) => Math.hypot(p1.x - p2.x, p1.y - p2.y);
+        const mapPt = (lm) => ({ x: lm.x * W, y: lm.y * H }); 
+
+        // --- Core Shake to Clear Logic ---
+        function checkShakeToClear(h) {
+            let extCount = 0;
+            [8,12,16,20].forEach(tip => { if(dist(h[tip], h[0]) > 0.14) extCount++; });
+            
+            if (extCount >= 3 && (time - lastClearTime > 120)) {
+                const wristX = h[0].x;
+                shakeHistory.push(wristX);
+                if (shakeHistory.length > 30) shakeHistory.shift();
+                
+                let reversals = 0;
+                for(let i=2; i<shakeHistory.length; i++){
+                    let d1 = shakeHistory[i-1] - shakeHistory[i-2];
+                    let d2 = shakeHistory[i] - shakeHistory[i-1];
+                    if (d1 * d2 < 0 && Math.abs(d1) > 0.015 && Math.abs(d2) > 0.015) reversals++;
+                }
+                
+                if (reversals > 0) {
+                    shakeRingContainer.style.display = 'block';
+                    const progress = Math.min(reversals / 6, 1);
+                    shakeRing.style.strokeDashoffset = 125.6 * (1 - progress);
+                    shakeRing.style.stroke = colors[currentMode];
+
+                    if (reversals >= 6) clearDrawing();
+                } else {
+                    shakeRing.style.strokeDashoffset = 125.6;
+                    setTimeout(()=> {if(reversals===0) shakeRingContainer.style.display = 'none';}, 200);
+                }
+            } else {
+                shakeHistory = [];
+                shakeRing.style.strokeDashoffset = 125.6;
+                shakeRingContainer.style.display = 'none';
+            }
+        }
+
+        // --- Particle & Ripple System ---
+        function spawnParticles(x, y, count, color, speedBase = 2) {
+            for(let i=0; i<count; i++) {
+                const angle = Math.random() * Math.PI * 2;
+                const speed = Math.random() * speedBase + 1;
+                particles.push({
+                    x, y, vx: Math.cos(angle) * speed, vy: Math.sin(angle) * speed,
+                    life: 45 + Math.random() * 20, maxLife: 65, color: color, size: Math.random() * 4 + 2
+                });
+            }
+        }
+
+        function spawnRipple(x, y, color) {
+            ripples.push({
+                x, y, radius: 0, maxRadius: 80 + Math.random()*40, color, life: 1, maxLife: 1
+            });
+        }
+
+        function updateFX() {
+            fxCtx.globalCompositeOperation = 'screen';
+            
+            // Particles
+            for (let i = particles.length - 1; i >= 0; i--) {
+                let p = particles[i];
+                p.x += p.vx; p.y += p.vy;
+                p.vy += 0.15; 
+                p.life--;
+                
+                if (p.life <= 0) { particles.splice(i, 1); continue; }
+                const ratio = p.life / p.maxLife;
+                fxCtx.beginPath(); fxCtx.arc(p.x, p.y, p.size * ratio, 0, Math.PI*2);
+                fxCtx.fillStyle = p.color; fxCtx.globalAlpha = ratio; fxCtx.fill();
+            }
+            
+            // Ripples
+            fxCtx.lineWidth = 2;
+            for (let i = ripples.length - 1; i >= 0; i--) {
+                let r = ripples[i];
+                r.radius += (r.maxRadius - r.radius) * 0.1;
+                r.life -= 0.03;
+                
+                if (r.life <= 0) { ripples.splice(i, 1); continue; }
+                fxCtx.globalAlpha = r.life; fxCtx.strokeStyle = r.color;
+                
+                fxCtx.beginPath(); fxCtx.arc(r.x, r.y, r.radius, 0, Math.PI*2); fxCtx.stroke();
+                fxCtx.beginPath(); fxCtx.arc(r.x, r.y, r.radius * 0.7, 0, Math.PI*2); fxCtx.stroke();
+            }
+
+            // Web Projectiles (Spidey Mode)
+            for (let i = spideyWebs.length - 1; i >= 0; i--) {
+                let w = spideyWebs[i];
+                w.ex += w.vx; w.ey += w.vy;
+                w.life--;
+
+                fxCtx.beginPath();
+                fxCtx.moveTo(w.sx, w.sy);
+                fxCtx.lineTo(w.ex, w.ey);
+                fxCtx.strokeStyle = `rgba(255, 255, 255, ${w.life/w.maxLife})`;
+                fxCtx.lineWidth = 3 + Math.random()*2;
+                fxCtx.shadowColor = '#ffffff';
+                fxCtx.shadowBlur = 15;
+                fxCtx.stroke();
+                fxCtx.shadowBlur = 0;
+
+                if (w.life <= 0) spideyWebs.splice(i, 1);
+            }
+
+            fxCtx.globalAlpha = 1;
+            fxCtx.globalCompositeOperation = 'source-over';
+        }
+
+        // --- Matrix Background ---
+        function drawMatrix() {
+            const fadeAlpha = 0.12 + Math.min(handVelocity * 2, 0.3);
+            bgCtx.globalCompositeOperation = 'destination-out';
+            bgCtx.fillStyle = `rgba(0, 0, 0, ${fadeAlpha})`;
+            bgCtx.fillRect(0, 0, W, H);
+            bgCtx.globalCompositeOperation = 'source-over';
+
+            const fontSize = 15;
+            bgCtx.font = `${fontSize}px var(--font-mono)`;
+            const speedScale = 1 + (isNaN(handVelocity) ? 0 : handVelocity) * 50;
+            const baseHue = (time * 0.5) % 360;
+
+            for (let i = 0; i < matrixCols.length; i++) {
+                let charCodeBase = 0x30A0; 
+                if (currentMode === 'shapes') charCodeBase = 0x25A0;
+                else if (currentMode === 'write') charCodeBase = 0x0041;
+                else if (currentMode === 'synth') charCodeBase = 0x2669;
+                else if (currentMode === 'magic') charCodeBase = 0x2720;
+                else if (currentMode === 'spray') charCodeBase = 0x2591;
+                else if (currentMode === 'spidey') charCodeBase = 0x2571; // Web-like slashes
+
+                const text = String.fromCharCode(charCodeBase + Math.random() * (currentMode==='write'?25:95));
+                const x = i * fontSize;
+                const y = matrixCols[i] * fontSize;
+
+                const hue = (baseHue + y/H * 60) % 360;
+                bgCtx.fillStyle = `hsl(${hue}, 80%, 50%)`;
+                bgCtx.fillText(text, x, y);
+
+                if (y > H && Math.random() > 0.975) matrixCols[i] = 0;
+                matrixCols[i] += speedScale * (0.5 + Math.random() * 0.5);
+            }
+        }
+
+        // --- Drawing Helpers ---
+        function drawGlowLine(ctx, p1, p2, color, width, glow) {
+            ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y);
+            ctx.strokeStyle = color; ctx.lineWidth = width;
+            ctx.shadowColor = color; ctx.shadowBlur = glow;
+            ctx.stroke(); ctx.shadowBlur = 0;
+        }
+
+        function drawLightning(ctx, p1, p2, color) {
+            const steps = 10;
+            let cx = p1.x, cy = p1.y;
+            ctx.beginPath(); ctx.moveTo(cx, cy);
+            
+            for(let i=1; i<=steps; i++) {
+                const tx = p1.x + (p2.x - p1.x) * (i/steps);
+                const ty = p1.y + (p2.y - p1.y) * (i/steps);
+                const dx = p2.x - p1.x, dy = p2.y - p1.y;
+                const len = Math.hypot(dx, dy);
+                const nx = -dy/len, ny = dx/len;
+                const offset = (Math.random() - 0.5) * 40;
+                
+                cx = tx + nx * offset; cy = ty + ny * offset;
+                if(i === steps) { cx = p2.x; cy = p2.y; }
+                ctx.lineTo(cx, cy);
+            }
+            
+            ctx.strokeStyle = '#fff'; ctx.lineWidth = 2; ctx.shadowColor = color; ctx.shadowBlur = 15; ctx.stroke();
+            ctx.strokeStyle = color; ctx.lineWidth = 4; ctx.shadowBlur = 0; ctx.stroke();
+        }
+
+        // --- Utility ---
+        function clearDrawing() {
+            drawingPaths = []; currentPath = null; spideyWebs = [];
+            drawCtx.clearRect(0, 0, W, H);
+            playPop(200);
+            showToast("🌊 Canvas Cleared", colors[currentMode]);
+            lastClearTime = time;
+            shakeRingContainer.style.display = 'none';
+        }
+
+        function redrawPaths() {
+            // Keep spray and existing persistent drawings untouched, only redraw vector paths
+            // We use globalCompositeOperation to only clear vector lines if we needed, 
+            // but for simplicity, spray draws directly to canvas and paths are stored. 
+            // Let's ensure paths overlay correctly over spray by not wiping spray.
+            // Wait, standard `clearRect` wipes spray! We should draw paths on a separate layer 
+            // OR only clear paths when Clear Canvas is triggered. 
+            // Let's modify: `redrawPaths` is only for Write mode vector lines.
+            // Spray mode draws PERMANENTLY onto `drawCanvas`.
+        }
+
+        // --- Gesture Detectors ---
+        let lastPinchTime = [0, 0];
+        
+        function processPlayMode() {
+            let humDist = -1;
+            const connections = window.HAND_CONNECTIONS || HAND_CONNECTIONS_FALLBACK;
+
+            handsData.forEach((hand, index) => {
+                const pts = hand.map(mapPt);
+                const hue = (time + index * 180) % 360;
+                const handColor = `hsl(${hue}, 100%, 60%)`;
+
+                fxCtx.beginPath();
+                connections.forEach(conn => {
+                    const p1 = pts[conn[0]], p2 = pts[conn[1]];
+                    fxCtx.moveTo(p1.x, p1.y); fxCtx.lineTo(p2.x, p2.y);
+                });
+                fxCtx.strokeStyle = `rgba(255,255,255,0.4)`; fxCtx.lineWidth = 2; fxCtx.stroke();
+
+                pts.forEach(p => {
+                    fxCtx.beginPath(); fxCtx.arc(p.x, p.y, 4, 0, Math.PI*2);
+                    fxCtx.fillStyle = handColor; fxCtx.fill();
+                });
+
+                const dPinch = dist(hand[4], hand[8]);
+                if (dPinch < 0.055 && (time - lastPinchTime[index] > 30)) {
+                    lastPinchTime[index] = time;
+                    const midX = (pts[4].x + pts[8].x)/2;
+                    const midY = (pts[4].y + pts[8].y)/2;
+                    spawnRipple(midX, midY, handColor);
+                    spawnParticles(midX, midY, 15, handColor);
+                    playZap(); showToast("⚡ Pinch", handColor);
+                }
+                
+                if(time % 3 === 0) spawnParticles(pts[8].x, pts[8].y, 1, handColor, 0.5);
+            });
+
+            if (handsData.length === 2) {
+                const h1 = handsData[0].map(mapPt), h2 = handsData[1].map(mapPt);
+                humDist = dist(handsData[0][0], handsData[1][0]);
+
+                const tips = [4, 8, 12, 16, 20];
+                tips.forEach(t => {
+                    const d = dist(h1[t], h2[t]);
+                    if (d < 250) {
+                        const grad = fxCtx.createLinearGradient(h1[t].x, h1[t].y, h2[t].x, h2[t].y);
+                        grad.addColorStop(0, `hsl(${time%360}, 100%, 60%)`);
+                        grad.addColorStop(1, `hsl(${(time+180)%360}, 100%, 60%)`);
+                        drawGlowLine(fxCtx, h1[t], h2[t], grad, 2, 5);
+                    }
+                });
+
+                if (dist(h1[8], h2[8]) < 140) drawLightning(fxCtx, h1[8], h2[8], '#7cffc4');
+
+                let cx = 0, cy = 0;
+                tips.forEach(t => { cx += h1[t].x + h2[t].x; cy += h1[t].y + h2[t].y; });
+                cx /= 10; cy /= 10;
+                
+                fxCtx.strokeStyle = `hsla(${(time*2)%360}, 100%, 50%, 0.3)`; fxCtx.lineWidth = 1;
+                fxCtx.beginPath();
+                tips.forEach(t => {
+                    fxCtx.moveTo(cx, cy); fxCtx.lineTo(h1[t].x, h1[t].y);
+                    fxCtx.moveTo(cx, cy); fxCtx.lineTo(h2[t].x, h2[t].y);
+                });
+                fxCtx.stroke();
+            }
+
+            updateHum(humDist);
+        }
+
+        let lastGestureTime = 0;
+
+        function processShapesMode() {
+            if (handsData.length === 0) return;
+            const now = time;
+            if (now - lastGestureTime < 60) return;
+            const getSpread = (h) => dist(h[8], h[20]); 
+            
+            if (handsData.length === 1 || handsData.length === 2) {
+                for(let h of handsData) {
+                    const dIdx = dist(h[8], h[0]), dMid = dist(h[12], h[0]), dRng = dist(h[16], h[0]), dPnk = dist(h[20], h[0]);
+                    
+                    if (dIdx > 0.18 && dMid > 0.18 && dRng < 0.16 && dPnk < 0.16) {
+                        drawPeace(mapPt(h[9]).x, mapPt(h[9]).y - 100);
+                        showToast("✌ Peace", colors.shapes); playPop(600);
+                        lastGestureTime = now; return;
+                    }
+                    if (dIdx > 0.18 && dPnk > 0.18 && dMid < 0.12 && dRng < 0.12) {
+                        drawRockOn(mapPt(h[9]).x, mapPt(h[9]).y - 100);
+                        showToast("🤘 Rock On", "#ff3333"); playZap(); 
+                        lastGestureTime = now; return;
+                    }
+                }
+            }
+
+            if (handsData.length === 2) {
+                const dPalms = dist(handsData[0][0], handsData[1][0]);
+                const spread0 = getSpread(handsData[0]), spread1 = getSpread(handsData[1]);
+
+                if (dist(handsData[0][4], handsData[1][4]) < 0.08 && dist(handsData[0][8], handsData[1][8]) < 0.08) {
+                    drawTriangle((handsData[0][4].x + handsData[1][4].x)/2 * W, (handsData[0][8].y + handsData[1][8].y)/2 * H + 50);
+                    showToast("▲ Triangle", "#00ffcc"); playPop(700); lastGestureTime = now; return;
+                }
+
+                if (dPalms < 0.35 && spread0 > 0.09 && spread1 > 0.09) {
+                    drawHeart((handsData[0][0].x + handsData[1][0].x)/2 * W, (handsData[0][0].y + handsData[1][0].y)/2 * H - 150);
+                    showToast("♥ Heart", colors.shapes); playPop(800); lastGestureTime = now; return;
+                }
+
+                if (spread0 < 0.09 && spread1 < 0.09 && dPalms < 0.2) {
+                    drawStarBurst((handsData[0][0].x + handsData[1][0].x)/2 * W, (handsData[0][0].y + handsData[1][0].y)/2 * H);
+                    showToast("💥 Star Burst!", "#ffd700"); playZap(); lastGestureTime = now; return;
+                }
+            }
+        }
+
+        // Geometric draw functions
+        function drawRockOn(cx, cy) {
+            fxCtx.save(); fxCtx.translate(cx, cy);
+            fxCtx.font = "800 60px var(--font-head)"; fxCtx.fillStyle = "#ff3333"; fxCtx.shadowColor = "#ff0000"; fxCtx.shadowBlur = 20;
+            fxCtx.textAlign = "center"; fxCtx.textBaseline = "middle"; fxCtx.fillText("ROCK!", 0, 0);
+            fxCtx.strokeStyle = "#fff"; fxCtx.lineWidth = 3;
+            fxCtx.beginPath(); fxCtx.moveTo(-100, -30); fxCtx.lineTo(-120, 0); fxCtx.lineTo(-90, 10); fxCtx.lineTo(-130, 40); fxCtx.stroke();
+            fxCtx.beginPath(); fxCtx.moveTo(100, -30); fxCtx.lineTo(120, 0); fxCtx.lineTo(90, 10); fxCtx.lineTo(130, 40); fxCtx.stroke();
+            fxCtx.restore(); spawnParticles(cx, cy, 25, '#ff3333', 6);
+        }
+        function drawTriangle(cx, cy) {
+            fxCtx.save(); fxCtx.translate(cx, cy); fxCtx.rotate(time * 0.02);
+            fxCtx.beginPath(); fxCtx.moveTo(0, -120); fxCtx.lineTo(103.9, 60); fxCtx.lineTo(-103.9, 60); fxCtx.closePath();
+            fxCtx.strokeStyle = '#00ffcc'; fxCtx.lineWidth = 6; fxCtx.shadowColor = '#00ffcc'; fxCtx.shadowBlur = 30; fxCtx.stroke();
+            fxCtx.beginPath(); fxCtx.arc(0, 10, 20, 0, Math.PI*2); fxCtx.stroke();
+            fxCtx.restore(); spawnParticles(cx, cy, 15, '#00ffcc', 4);
+        }
+        function drawHeart(cx, cy) {
+            fxCtx.save(); fxCtx.translate(cx, cy);
+            const s = 1 + Math.sin(time * 0.2) * 0.05; fxCtx.scale(s, s);
+            fxCtx.beginPath();
+            for (let t = 0; t <= Math.PI * 2; t += 0.05) {
+                const x = 16 * Math.pow(Math.sin(t), 3);
+                const y = -(13 * Math.cos(t) - 5 * Math.cos(2*t) - 2 * Math.cos(3*t) - Math.cos(4*t));
+                if (t===0) fxCtx.moveTo(x*8, y*8); else fxCtx.lineTo(x*8, y*8);
+            }
+            const grad = fxCtx.createRadialGradient(0, -30, 10, 0, 0, 150);
+            grad.addColorStop(0, '#ff9aeb'); grad.addColorStop(1, '#ff6bca');
+            fxCtx.fillStyle = grad; fxCtx.fill();
+            fxCtx.strokeStyle = '#fff'; fxCtx.lineWidth = 4; fxCtx.shadowColor = '#ff6bca'; fxCtx.shadowBlur = 20; fxCtx.stroke();
+            fxCtx.restore();
+        }
+        function drawPeace(cx, cy) {
+            fxCtx.save(); fxCtx.translate(cx, cy); const r = 80;
+            fxCtx.strokeStyle = colors.shapes; fxCtx.lineWidth = 12; fxCtx.lineCap = 'round'; fxCtx.shadowColor = colors.shapes; fxCtx.shadowBlur = 20;
+            fxCtx.beginPath(); fxCtx.arc(0, 0, r, 0, Math.PI*2); fxCtx.stroke();
+            fxCtx.beginPath(); fxCtx.moveTo(0, r); fxCtx.lineTo(0, -r); fxCtx.stroke();
+            fxCtx.beginPath(); fxCtx.moveTo(0, 20); fxCtx.lineTo(-r*0.7, r*0.7); fxCtx.stroke();
+            fxCtx.beginPath(); fxCtx.moveTo(0, 20); fxCtx.lineTo(r*0.7, r*0.7); fxCtx.stroke();
+            fxCtx.restore(); spawnParticles(cx, cy, 5, colors.shapes);
+        }
+        function drawStarBurst(cx, cy) {
+            fxCtx.save(); fxCtx.translate(cx, cy); fxCtx.rotate(time * 0.1);
+            fxCtx.beginPath();
+            for(let i=0; i<16; i++) {
+                const r = i%2===0 ? 150 : 40; const a = (i/16) * Math.PI*2;
+                if(i===0) fxCtx.moveTo(Math.cos(a)*r, Math.sin(a)*r); else fxCtx.lineTo(Math.cos(a)*r, Math.sin(a)*r);
+            }
+            fxCtx.closePath();
+            const grad = fxCtx.createRadialGradient(0,0,0, 0,0,150);
+            grad.addColorStop(0, '#fff'); grad.addColorStop(0.3, '#ffd700'); grad.addColorStop(1, 'transparent');
+            fxCtx.fillStyle = grad; fxCtx.fill(); fxCtx.restore();
+            spawnParticles(cx, cy, 25, '#ffd700', 5);
+        }
+
+        // --- Core Modes (Write, Spray, Spidey, Synth, Magic) ---
+        function processWriteMode() {
+            if (handsData.length === 0) {
+                if (currentPath) { drawingPaths.push({points: currentPath, color: `hsl(${time%360}, 100%, 70%)`}); currentPath = null; }
+                shakeRingContainer.style.display = 'none'; return;
+            }
+
+            const h = handsData[0];
+            const pt = mapPt(h[8]);
+            
+            fxCtx.beginPath(); fxCtx.arc(pt.x, pt.y, 8, 0, Math.PI*2);
+            fxCtx.fillStyle = colors.write; fxCtx.shadowColor = colors.write; fxCtx.shadowBlur = 10; fxCtx.fill(); fxCtx.shadowBlur = 0;
+
+            const isPointing = dist(h[8], h[0]) > 0.17;
+            const isPinching = dist(h[8], h[4]) < 0.06;
+
+            if (isPointing && !isPinching) {
+                if (!currentPath) currentPath = [];
+                currentPath.push(pt);
+            } else if (isPinching) {
+                if (currentPath) { drawingPaths.push({points: currentPath, color: `hsl(${time%360}, 100%, 70%)`}); currentPath = null; playPop(600); }
+                fxCtx.beginPath(); fxCtx.arc(pt.x, pt.y, 15, 0, Math.PI*2); fxCtx.strokeStyle = '#fff'; fxCtx.lineWidth=2; fxCtx.stroke();
+            } else {
+                if (currentPath) { drawingPaths.push({points: currentPath, color: `hsl(${time%360}, 100%, 70%)`}); currentPath = null; }
+            }
+
+            checkShakeToClear(h);
+
+            // Redraw persistent paths every frame just for write mode
+            drawCtx.clearRect(0, 0, W, H);
+            drawCtx.lineCap = 'round'; drawCtx.lineJoin = 'round';
+            const drawPathArray = (pathArr, strokeColor, lineWidth, glow) => {
+                if (pathArr.length < 2) return;
+                drawCtx.beginPath(); drawCtx.moveTo(pathArr[0].x, pathArr[0].y);
+                for (let i = 1; i < pathArr.length - 1; i++) {
+                    const xc = (pathArr[i].x + pathArr[i + 1].x) / 2; const yc = (pathArr[i].y + pathArr[i + 1].y) / 2;
+                    drawCtx.quadraticCurveTo(pathArr[i].x, pathArr[i].y, xc, yc);
+                }
+                drawCtx.lineTo(pathArr[pathArr.length - 1].x, pathArr[pathArr.length - 1].y);
+                drawCtx.strokeStyle = strokeColor; drawCtx.lineWidth = lineWidth; drawCtx.shadowColor = strokeColor; drawCtx.shadowBlur = glow; drawCtx.stroke();
+            };
+            drawingPaths.forEach(path => drawPathArray(path.points, path.color, 4.5, 10));
+            if (currentPath) drawPathArray(currentPath, `hsl(${(time)%360}, 100%, 70%)`, 4.5, 15);
+            drawCtx.shadowBlur = 0;
+        }
+
+        function processSprayMode() {
+            if (handsData.length === 0) {
+                if (sprayActive) { stopSpraySound(); sprayActive = false; }
+                shakeRingContainer.style.display = 'none'; return;
+            }
+
+            const h = handsData[0];
+            const pt = mapPt(h[8]); // Aim with index finger
+            const isPinching = dist(h[4], h[8]) < 0.07; // Pinch to trigger spray
+            
+            // Draw Target Reticle
+            fxCtx.beginPath();
+            fxCtx.arc(pt.x, pt.y, isPinching ? 10 : 25, 0, Math.PI*2);
+            fxCtx.strokeStyle = isPinching ? colors.spray : `rgba(255,255,255,0.5)`;
+            fxCtx.lineWidth = 2;
+            fxCtx.stroke();
+
+            if (isPinching) {
+                if (!sprayActive) { startSpraySound(); sprayActive = true; }
+                
+                // Spray onto persistent drawCanvas
+                const hue = (time * 1.5) % 360;
+                drawCtx.fillStyle = `hsla(${hue}, 100%, 60%, 0.8)`;
+                
+                for(let i=0; i<20; i++) {
+                    const angle = Math.random() * Math.PI * 2;
+                    // Cluster density mapping (closer to center is more dense)
+                    const r = Math.pow(Math.random(), 2) * 50; 
+                    const dx = pt.x + Math.cos(angle) * r;
+                    const dy = pt.y + Math.sin(angle) * r;
+                    const size = Math.random() * 3 + 1;
+                    
+                    drawCtx.beginPath(); drawCtx.arc(dx, dy, size, 0, Math.PI*2); drawCtx.fill();
+                }
+                // Add some particles to fxCanvas for visual feedback
+                spawnParticles(pt.x, pt.y, 2, `hsl(${hue}, 100%, 60%)`, 4);
+            } else {
+                if (sprayActive) { stopSpraySound(); sprayActive = false; }
+            }
+
+            checkShakeToClear(h);
+        }
+
+        function processSpideyMode() {
+            if (handsData.length === 0) {
+                shakeRingContainer.style.display = 'none'; return;
+            }
+
+            const h = handsData[0];
+            const dIdx = dist(h[8], h[0]), dMid = dist(h[12], h[0]), dRng = dist(h[16], h[0]), dPnk = dist(h[20], h[0]);
+            
+            // Spidey gesture: Index & Pinky extended, Middle & Ring curled inward
+            const isSpidey = dIdx > 0.16 && dPnk > 0.16 && dMid < 0.11 && dRng < 0.11;
+
+            if (isSpidey && time - lastSpideyShot > 15) {
+                lastSpideyShot = time;
+                playThwip();
+                
+                const pt = mapPt(h[0]); // Shoot from wrist
+                const aim = mapPt(h[9]); // Aim direction towards palm center
+
+                const dirX = aim.x - pt.x;
+                const dirY = aim.y - pt.y;
+                const len = Math.hypot(dirX, dirY) || 1;
+                const nx = dirX/len;
+                const ny = dirY/len;
+                
+                // Shoot a cluster of webs
+                for(let i=-1; i<=1; i++) {
+                    const angleOffset = i * 0.15; // Web spread
+                    const vx = (nx * Math.cos(angleOffset) - ny * Math.sin(angleOffset)) * 50;
+                    const vy = (nx * Math.sin(angleOffset) + ny * Math.cos(angleOffset)) * 50;
+                    
+                    spideyWebs.push({
+                        sx: pt.x, sy: pt.y,
+                        ex: pt.x, ey: pt.y,
+                        vx: vx, vy: vy,
+                        life: 40, maxLife: 40
+                    });
+                }
+                
+                // Shoot particles backwards to look like recoil
+                spawnParticles(pt.x, pt.y, 8, '#ffffff', 5);
+            }
+
+            // Draw a spider symbol on the hand for flavor
+            const palm = mapPt(h[9]);
+            fxCtx.beginPath(); fxCtx.arc(palm.x, palm.y, 10, 0, Math.PI*2); fxCtx.fillStyle = colors.spidey; fxCtx.fill();
+            
+            checkShakeToClear(h);
+        }
+
+        function processSynthMode() {
+            if (handsData.length === 0) {
+                if (thereminGain && audioInitialized) thereminGain.gain.setTargetAtTime(0, audioCtx.currentTime, 0.1);
+                return;
+            }
+
+            const h = handsData[0];
+            const pt = mapPt(h[9]); 
+            const isPinching = dist(h[4], h[8]) < 0.06;
+
+            const normalizedY = h[9].y; 
+            const freq = 100 + (1 - normalizedY) * 900; 
+            const vol = isPinching ? 0.3 : 0; 
+
+            if (thereminOsc && audioInitialized) {
+                thereminOsc.frequency.setTargetAtTime(freq, audioCtx.currentTime, 0.05);
+                thereminGain.gain.setTargetAtTime(vol, audioCtx.currentTime, 0.05);
+            }
+
+            fxCtx.beginPath();
+            const amp = isPinching ? 120 : 20;
+            const waveFreq = freq / 40;
+            for (let x = 0; x < W; x += 5) {
+                const y = pt.y + Math.sin((x * 0.01 * waveFreq) + (time * 0.2)) * amp;
+                if (x === 0) fxCtx.moveTo(x, y); else fxCtx.lineTo(x, y);
+            }
+            fxCtx.strokeStyle = colors.synth; fxCtx.lineWidth = 3; fxCtx.shadowColor = colors.synth; fxCtx.shadowBlur = isPinching ? 25 : 10;
+            fxCtx.stroke(); fxCtx.shadowBlur = 0;
+
+            fxCtx.beginPath(); fxCtx.arc(pt.x, pt.y, isPinching ? 20 : 10, 0, Math.PI * 2); fxCtx.fillStyle = colors.synth; fxCtx.fill();
+            if (isPinching && time % 3 === 0) spawnParticles(pt.x, pt.y, 2, colors.synth, 4);
+        }
+
+        function drawShield(cx, cy, radius, color) {
+            fxCtx.save(); fxCtx.translate(cx, cy); fxCtx.rotate(time * 0.02);
+            fxCtx.strokeStyle = color; fxCtx.lineWidth = 2; fxCtx.shadowColor = color; fxCtx.shadowBlur = 15;
+            fxCtx.beginPath(); fxCtx.arc(0, 0, radius, 0, Math.PI*2); fxCtx.stroke();
+            fxCtx.beginPath(); fxCtx.arc(0, 0, radius - 15, 0, Math.PI*2); fxCtx.stroke();
+            
+            fxCtx.beginPath();
+            for(let i=0; i<6; i++) {
+                let a = (i/6)*Math.PI*2 + (time * 0.05);
+                let x = Math.cos(a)*(radius-15), y = Math.sin(a)*(radius-15);
+                if(i===0) fxCtx.moveTo(x, y); else fxCtx.lineTo(x, y);
+            }
+            fxCtx.closePath(); fxCtx.stroke();
+            
+            fxCtx.beginPath();
+            for(let i=0; i<3; i++) {
+                let a = (i/3)*Math.PI*2 - (time * 0.08);
+                let x = Math.cos(a)*(radius-15), y = Math.sin(a)*(radius-15);
+                if(i===0) fxCtx.moveTo(x, y); else fxCtx.lineTo(x, y);
+            }
+            fxCtx.closePath(); fxCtx.stroke();
+            fxCtx.restore();
+        }
+
+        function processMagicMode() {
+            if (handsData.length === 0) return;
+
+            handsData.forEach((hand, i) => {
+                const pt = mapPt(hand[9]); 
+                const isPinching = dist(hand[4], hand[8]) < 0.06;
+                
+                let extCount = 0;
+                [8,12,16,20].forEach(tip => { if(dist(hand[tip], hand[0]) > 0.15) extCount++; });
+                
+                if (extCount >= 3 && !isPinching) {
+                    const radius = 90 + Math.sin(time*0.1)*10;
+                    drawShield(pt.x, pt.y, radius, colors.magic);
+                    if (time % 5 === 0) spawnParticles(pt.x, pt.y, 1, colors.magic, 1);
+                } else if (isPinching) {
+                    const pinchPt = mapPt(hand[8]);
+                    spawnParticles(pinchPt.x, pinchPt.y, 4, `hsl(${(time*2)%360}, 100%, 70%)`, 3);
+                    fxCtx.beginPath(); fxCtx.arc(pinchPt.x, pinchPt.y, 12 + Math.random()*10, 0, Math.PI*2);
+                    fxCtx.fillStyle = colors.magic; fxCtx.shadowColor = colors.magic; fxCtx.shadowBlur = 20; fxCtx.fill(); fxCtx.shadowBlur = 0;
+                }
+            });
+
+            if (handsData.length === 2) {
+                let ext0 = 0, ext1 = 0;
+                [8,12,16,20].forEach(tip => { if(dist(handsData[0][tip], handsData[0][0]) > 0.15) ext0++; });
+                [8,12,16,20].forEach(tip => { if(dist(handsData[1][tip], handsData[1][0]) > 0.15) ext1++; });
+
+                if (ext0 >= 3 && ext1 >= 3) {
+                    const pt1 = mapPt(handsData[0][9]), pt2 = mapPt(handsData[1][9]);
+                    if (Math.hypot(pt1.x-pt2.x, pt1.y-pt2.y) < 500) {
+                        fxCtx.beginPath(); fxCtx.moveTo(pt1.x, pt1.y); fxCtx.lineTo(pt2.x, pt2.y);
+                        fxCtx.strokeStyle = `rgba(202, 102, 255, ${0.5 + Math.random()*0.5})`;
+                        fxCtx.lineWidth = 15 + Math.random()*20; fxCtx.shadowColor = colors.magic; fxCtx.shadowBlur = 30; fxCtx.stroke();
+                        
+                        fxCtx.beginPath(); fxCtx.moveTo(pt1.x, pt1.y); fxCtx.lineTo(pt2.x, pt2.y);
+                        fxCtx.strokeStyle = '#fff'; fxCtx.lineWidth = 5; fxCtx.stroke(); fxCtx.shadowBlur = 0;
+                        if (time % 2 === 0) spawnParticles((pt1.x+pt2.x)/2, (pt1.y+pt2.y)/2, 5, colors.magic, 8);
+                    }
+                }
+            }
+        }
+
+
+        // --- Main Render Loop ---
+        function render() {
+            if (!isRunning) return;
+            
+            time++;
+            fxCtx.clearRect(0, 0, W, H);
+            
+            drawMatrix();
+            updateFX();
+
+            if (currentMode === 'play') processPlayMode();
+            else if (currentMode === 'shapes') { updateHum(-1); processShapesMode(); }
+            else if (currentMode === 'write') { updateHum(-1); processWriteMode(); }
+            else if (currentMode === 'spray') { updateHum(-1); processSprayMode(); }
+            else if (currentMode === 'spidey') { updateHum(-1); processSpideyMode(); }
+            else if (currentMode === 'synth') { updateHum(-1); processSynthMode(); }
+            else if (currentMode === 'magic') { updateHum(-1); processMagicMode(); }
+
+            requestAnimationFrame(render);
+        }
+
+        // --- MediaPipe Setup ---
+        const hands = new Hands({locateFile: (file) => {
+            return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+        }});
+        
+        hands.setOptions({
+            maxNumHands: 2,
+            modelComplexity: 1,
+            minDetectionConfidence: 0.72,
+            minTrackingConfidence: 0.72
+        });
+
+        hands.onResults((results) => {
+            handsData = results.multiHandLandmarks || [];
+            
+            const now = performance.now();
+            fps = Math.round(1000 / (now - lastFrameTime));
+            lastFrameTime = now;
+            if (time % 30 === 0) {
+                fpsVal.innerText = fps;
+                camDot.className = fps > 5 ? 'dot active' : 'dot';
+            }
+
+            handCountUI.innerText = handsData.length;
+            if (handsData.length > 0) {
+                updateHUD(`${currentMode.toUpperCase()} - Tracking`);
+                const currentWrist = handsData[0][0];
+                if (prevWrist) handVelocity = dist(currentWrist, prevWrist);
+                prevWrist = currentWrist;
+            } else {
+                updateHUD("No hands detected");
+                handVelocity = 0;
+                prevWrist = null;
+            }
+        });
+
+        const camera = new Camera(videoElement, {
+            onFrame: async () => { if(isRunning) await hands.send({image: videoElement}); },
+            width: 1920, height: 1080
+        });
+
+        // --- Start Sequence ---
+        enterBtn.addEventListener('click', async () => {
+            try {
+                enterBtn.querySelector('span').style.display = 'none';
+                splashLoader.style.display = 'block';
+                
+                await camera.start();
+                initAudio();
+                
+                splash.style.opacity = '0';
+                setTimeout(() => {
+                    splash.style.display = 'none';
+                    isRunning = true;
+                    showToast("READY");
+                    render();
+                }, 800);
+
+            } catch (err) {
+                alert("Camera access failed. Please ensure permissions are granted.");
+                enterBtn.querySelector('span').style.display = 'block';
+                splashLoader.style.display = 'none';
+            }
+        });
+
+    </script>
+</body>
+</html>
